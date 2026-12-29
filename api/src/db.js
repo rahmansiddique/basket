@@ -31,8 +31,10 @@ export function openStore(path, { now = () => new Date() } = {}) {
   );
   const update = db.prepare(`UPDATE items SET bought = ? WHERE id = ? RETURNING ${COLUMNS}`);
 
+  const remove = db.prepare('DELETE FROM items WHERE id = ?');
+
   return {
-    list: () => list.all().map(toItem),
+    list:() => list.all().map(toItem),
 
     add(name) {
       // The contract wants whole seconds: 2026-12-29T08:46:00Z
@@ -44,6 +46,11 @@ export function openStore(path, { now = () => new Date() } = {}) {
     setBought(id, bought) {
       const row = update.get(bought ? 1 : 0, id);
       return row ? toItem(row) : null;
+    },
+
+    /** Deletes the item with this ID, if there is one. */
+    remove(id) {
+      remove.run(id);
     },
 
     close: () => db.close(),
