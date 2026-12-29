@@ -63,7 +63,7 @@ const checkbox = (name: string) =>
 const rowNames = () =>
   within(screen.getByRole('list', { name: 'Shopping list' }))
     .getAllByRole('listitem')
-    .map((row) => row.textContent)
+    .map((row) => row.querySelector('label')?.textContent)
 
 describe('loading the list', () => {
   it('shows a loading state until the list arrives', async () => {
