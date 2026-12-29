@@ -1,0 +1,318 @@
+openapi: 3.0.3
+info:
+  title: Basket API
+  version: 1.0.0
+  description: |
+    One shared shopping list, with no accounts. Anyone who can reach the API
+    can read and change the list, so run it only locally or on a trusted
+    network.
+
+    Request and response bodies are JSON. Requests with unknown fields are
+    rejected. Clients must ignore unknown fields in responses, so that fields
+    can be added later.
+
+servers:
+  - url: http://localhost:3000/v1
+
+security: []
+
+tags:
+  - name: items
+    description: The items on the shared list.
+
+paths:
+  /items:
+    get:
+      tags: [items]
+      operationId: listItems
+      summary: List all items, oldest first
+      description: |
+        Returns every item, bought or not, ordered by `createdAt` ascending.
+        Items with the same `createdAt` are in the order they were added.
+        Clients keep this order and do not re-sort. There is no pagination.
+      responses:
+        "200":
+          description: All items. The array is empty when the list is empty.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ItemList"
+              examples:
+                items:
+                  summary: A list with two items
+                  value:
+                    items:
+                      - id: 3f2b8c1e-7a4d-4e59-9b06-5d1c2a8e7f30
+                        name: Milk
+                        bought: true
+                        createdAt: "2026-12-29T08:46:00Z"
+                      - id: a94e6d02-1c5b-4f7a-8e23-60b7d9f1c4a8
+                        name: Brown bread
+                        bought: false
+                        createdAt: "2026-12-29T08:47:12Z"
+                empty:
+                  summary: An empty list
+                  value:
+                    items: []
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [items]
+      operationId: addItem
+      summary: Add an item by name
+      description: |
+        Adds an item that is not bought. Duplicate names are allowed, so
+        repeating this request adds another item.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewItem"
+            examples:
+              newItem:
+                summary: Add brown bread
+                value:
+                  name: Brown bread
+      responses:
+        "201":
+          description: The item that was added.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+              examples:
+                added:
+                  summary: The new item
+                  value:
+                    id: a94e6d02-1c5b-4f7a-8e23-60b7d9f1c4a8
+                    name: Brown bread
+                    bought: false
+                    createdAt: "2026-12-29T08:47:12Z"
+        "400":
+          description: |
+            `invalid_request`: the body is missing, is not sent as
+            `application/json`, is not valid JSON, or has a missing field, an
+            unknown field or a field of the wrong type.
+
+            `invalid_name`: `name` is a string, but after trimming it is empty
+            or longer than 100 Unicode code points.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                invalidRequest:
+                  summary: The name field is missing
+                  value:
+                    error:
+                      code: invalid_request
+                      message: "Missing required field: name"
+                invalidName:
+                  summary: The name is empty after trimming
+                  value:
+                    error:
+                      code: invalid_name
+                      message: Name must be 1 to 100 characters after trimming
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /items/{id}:
+    patch:
+      tags: [items]
+      operationId: updateItem
+      summary: Mark an item as bought or not bought
+      description: |
+        Sets `bought` to the given value. Setting the value it already has
+        succeeds and changes nothing, so this request is safe to retry.
+
+        The ID and body are validated before the item is looked up, so an
+        invalid request returns 400 even if the item does not exist.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: |
+            The item's `id`, exactly as received from the API. The server
+            returns 400 `invalid_request` if it is not a UUID, and 404
+            `item_not_found` if it is a UUID that matches no item.
+          schema:
+            type: string
+          example: a94e6d02-1c5b-4f7a-8e23-60b7d9f1c4a8
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ItemUpdate"
+            examples:
+              markBought:
+                summary: Mark as bought
+                value:
+                  bought: true
+              markNotBought:
+                summary: Mark as not bought
+                value:
+                  bought: false
+      responses:
+        "200":
+          description: The item after the update.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Item"
+              examples:
+                bought:
+                  summary: Now bought
+                  value:
+                    id: a94e6d02-1c5b-4f7a-8e23-60b7d9f1c4a8
+                    name: Brown bread
+                    bought: true
+                    createdAt: "2026-12-29T08:47:12Z"
+                notBought:
+                  summary: Now not bought
+                  value:
+                    id: a94e6d02-1c5b-4f7a-8e23-60b7d9f1c4a8
+                    name: Brown bread
+                    bought: false
+                    createdAt: "2026-12-29T08:47:12Z"
+        "400":
+          description: |
+            `invalid_request`: the ID is malformed, or the body is missing, is
+            not sent as `application/json`, is not valid JSON, or has a missing
+            field, an unknown field or a field of the wrong type.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                invalidBody:
+                  summary: The bought field has the wrong type
+                  value:
+                    error:
+                      code: invalid_request
+                      message: "Field must be a boolean: bought"
+                invalidId:
+                  summary: The ID is malformed
+                  value:
+                    error:
+                      code: invalid_request
+                      message: Malformed item ID
+        "404":
+          description: "`item_not_found`: no item has this ID."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                itemNotFound:
+                  summary: No such item
+                  value:
+                    error:
+                      code: item_not_found
+                      message: Item not found
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  schemas:
+    Item:
+      type: object
+      required: [id, name, bought, createdAt]
+      properties:
+        id:
+          type: string
+          description: |
+            Generated by the server as a UUID, but opaque to clients: send it
+            back exactly as received, and never parse or reformat it.
+          example: a94e6d02-1c5b-4f7a-8e23-60b7d9f1c4a8
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: |
+            The name after the server trimmed leading and trailing whitespace.
+            The limit of 100 counts Unicode code points.
+          example: Brown bread
+        bought:
+          type: boolean
+          description: Whether the item has been bought. False for a new item.
+          example: false
+        createdAt:
+          type: string
+          format: date-time
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'
+          description: |
+            When the server added the item, in UTC, in exactly the form
+            `2026-12-29T08:46:00Z`, with no fractional seconds.
+          example: "2026-12-29T08:46:00Z"
+
+    ItemList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: All items, oldest first.
+          items:
+            $ref: "#/components/schemas/Item"
+
+    NewItem:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: |
+            The server trims leading and trailing whitespace, then requires 1
+            to 100 characters. The limit counts Unicode code points, not bytes,
+            UTF-16 units or visible characters. Clients may pre-check, but the
+            server decides. The limit is not in this schema because it applies
+            only after trimming.
+          example: Brown bread
+
+    ItemUpdate:
+      type: object
+      required: [bought]
+      additionalProperties: false
+      properties:
+        bought:
+          type: boolean
+          description: True to mark the item as bought, false for not bought.
+          example: true
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [invalid_request, invalid_name, item_not_found, internal_error]
+              description: What went wrong. Clients act on this field.
+              example: item_not_found
+            message:
+              type: string
+              description: |
+                Detail for developers. The wording can change, so clients must
+                not match on it or display it.
+              example: Item not found
+
+  responses:
+    InternalError:
+      description: "`internal_error`: an unexpected failure in the server."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            internalError:
+              summary: Unexpected failure
+              value:
+                error:
+                  code: internal_error
+                  message: Internal server error

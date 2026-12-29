@@ -9,7 +9,7 @@ Each agent edits only its own folder.
 - `api/`: API agent. Server, SQLite database, schema and API tests.
 - `web/`: web agent. Web app, with its own `package.json` and lockfile.
 - `ios/`: iOS agent. SwiftUI app and its tests. The user creates the Xcode project; do not generate one.
-- `contract/`: lead only. `openapi.yaml` and example JSON. Read-only for the three agents.
+- `contract/`: lead only. `openapi.yaml`, with its examples inline. Read-only for the three agents.
 - Root files (this file, `README`, `.gitignore`, CI): lead only. There is no root workspace or shared lockfile.
 
 ## Contract
@@ -18,6 +18,11 @@ Each agent edits only its own folder.
 - Only the lead edits it, and only after the user approves the change.
 - If you find a gap, an ambiguity or a mismatch in it, stop and report it. Do not guess or work around it.
 - The database schema is private to `api/`. Web and iOS know only the contract and must not rely on anything else about the API.
+
+## Local development
+
+- Port 3000 belongs to the API. Nothing else may use it, including the web dev server.
+- The web dev server proxies `/v1` to `http://localhost:3000`, so the API needs no CORS.
 
 ## Tests
 
