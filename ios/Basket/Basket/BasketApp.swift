@@ -9,9 +9,11 @@ import SwiftUI
 
 @main
 struct BasketApp: App {
+    @State private var store = ListStore(api: BasketAPI(transport: URLSession.shared))
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(store: store)
         }
     }
 }
