@@ -18,3 +18,4 @@ Stack: Node, plain JavaScript modules, the built-in `node:sqlite` and
 
 Report the branch name, how to run the server and tests, the final test
 output, and anything in the contract you found unclear.
+Create and edit files only with Write and Edit, never through Bash.
