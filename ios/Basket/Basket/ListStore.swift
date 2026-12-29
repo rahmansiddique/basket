@@ -17,6 +17,7 @@ final class ListStore {
         case addUnconfirmed
         case updateFailed
         case itemGone
+        case deleteFailed
 
         var message: String {
             switch self {
@@ -26,6 +27,7 @@ final class ListStore {
             case .addUnconfirmed: "Couldn't confirm the item was added. Pull to refresh before trying again."
             case .updateFailed: "Couldn't update the item. Try again."
             case .itemGone: "That item is no longer on the list."
+            case .deleteFailed: "Couldn't delete the item. Try again."
             }
         }
     }
@@ -33,6 +35,7 @@ final class ListStore {
     private(set) var phase = Phase.loading
     private(set) var items: [Item] = []
     private(set) var isAdding = false
+    /// Items with a mark or a delete in progress. They accept no other action.
     private(set) var updatingIDs: Set<String> = []
     var problem: Problem?
     /// The name being typed.
@@ -52,6 +55,10 @@ final class ListStore {
     }
 
     func load() async {
+        await load(reportingFailedRefresh: true)
+    }
+
+    private func load(reportingFailedRefresh: Bool) async {
         if phase != .loaded {
             phase = .loading
         }
@@ -67,10 +74,10 @@ final class ListStore {
         } catch where Self.isCancellation(error) {
             return
         } catch {
-            if phase == .loaded {
-                problem = .refreshFailed
-            } else {
+            if phase != .loaded {
                 phase = .failed
+            } else if reportingFailedRefresh {
+                problem = .refreshFailed
             }
         }
     }
@@ -107,12 +114,33 @@ final class ListStore {
             let updated = try await api.updateItem(id: item.id, bought: bought)
             revision += 1
             _ = replace(updated)
-        } catch APIError.server(_, code: "item_not_found") {
+        } catch APIError.server(status: 404, code: "item_not_found") {
+            remove(item.id)
             problem = .itemGone
-            await load()
+            // The message above is the only one shown, even if this fails.
+            await load(reportingFailedRefresh: false)
         } catch {
             problem = .updateFailed
         }
+    }
+
+    /// The item stays in the list until the server confirms.
+    func delete(_ item: Item) async {
+        guard !updatingIDs.contains(item.id) else { return }
+        updatingIDs.insert(item.id)
+        defer { updatingIDs.remove(item.id) }
+        do {
+            try await api.deleteItem(id: item.id)
+            remove(item.id)
+        } catch {
+            problem = .deleteFailed
+        }
+    }
+
+    private func remove(_ id: String) {
+        // A list requested before now may still hold the item.
+        revision += 1
+        items.removeAll { $0.id == id }
     }
 
     private func replace(_ item: Item) -> Bool {

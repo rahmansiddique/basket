@@ -53,8 +53,19 @@ struct ContentView: View {
 
     private var list: some View {
         List(store.items) { item in
-            ItemRow(item: item, isUpdating: store.updatingIDs.contains(item.id)) {
+            let isPending = store.updatingIDs.contains(item.id)
+            ItemRow(item: item, isUpdating: isPending) {
                 Task { await store.setBought(!item.bought, for: item) }
+            }
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                if !isPending {
+                    // Not the destructive role, which animates the row away
+                    // before the server has confirmed.
+                    Button("Delete") {
+                        Task { await store.delete(item) }
+                    }
+                    .tint(.red)
+                }
             }
         }
         .refreshable { await store.load() }
