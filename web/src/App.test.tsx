@@ -517,3 +517,166 @@ describe('marking an item that someone else deleted', () => {
     expect(itemNames()).toEqual([])
   })
 })
+
+const threeItems = { items: [examples.milk, examples.brownBread, eggs] }
+
+describe('clearing the message about a deleted item', () => {
+  const message = () =>
+    screen.queryByText('That item is no longer on the list.')
+
+  /** Leaves Milk and Eggs on the list, with the message showing. */
+  async function showMessage() {
+    const user = await renderWith(threeItems)
+    respond(404, examples.itemNotFound)
+    respond(200, { items: [examples.milk, eggs] })
+    await user.click(checkbox('Brown bread'))
+    await screen.findByText('That item is no longer on the list.')
+    return user
+  }
+
+  it('clears when an add starts', async () => {
+    const user = await showMessage()
+    const send = respondLater()
+
+    await user.type(nameInput(), 'Brown bread')
+    // Typing is not yet an add.
+    expect(message()).not.toBeNull()
+    await user.click(addButton())
+
+    expect(message()).toBeNull()
+    send(201, examples.brownBread)
+    await screen.findByRole('checkbox', { name: 'Brown bread' })
+    expect(message()).toBeNull()
+  })
+
+  it('clears when a mark starts', async () => {
+    const user = await showMessage()
+    const send = respondLater()
+
+    await user.click(checkbox('Milk'))
+
+    expect(message()).toBeNull()
+    send(200, { ...examples.milk, bought: false })
+    await vi.waitFor(() => expect(checkbox('Milk').checked).toBe(false))
+    expect(message()).toBeNull()
+  })
+
+  it('clears when a delete starts', async () => {
+    const user = await showMessage()
+    const send = deleteLater()
+
+    await user.click(deleteButton('Milk'))
+
+    expect(message()).toBeNull()
+    send()
+    await vi.waitFor(() => expect(itemNames()).toEqual(['Eggs']))
+    expect(message()).toBeNull()
+  })
+
+  it('appears again if another marked item is gone', async () => {
+    const user = await showMessage()
+    const send = respondLater()
+    respond(200, { items: [eggs] })
+
+    await user.click(checkbox('Milk'))
+    expect(message()).toBeNull()
+    send(404, examples.itemNotFound)
+
+    await screen.findByText('That item is no longer on the list.')
+    expect(itemNames()).toEqual(['Eggs'])
+  })
+
+  it('stays when a click on a pending row is ignored', async () => {
+    const user = await renderWith(threeItems)
+    deleteLater()
+    respond(404, examples.itemNotFound)
+    respond(200, { items: [examples.milk, eggs] })
+
+    await user.click(deleteButton('Milk'))
+    await user.click(checkbox('Brown bread'))
+    await screen.findByText('That item is no longer on the list.')
+    await user.click(deleteButton('Milk'))
+
+    expect(message()).not.toBeNull()
+  })
+})
+
+describe('focus after a delete', () => {
+  /** Clicks a row's Delete button, which focuses it. */
+  async function startDelete(name: string, list: unknown = threeItems) {
+    const user = await renderWith(list)
+    const send = deleteLater()
+    await user.click(deleteButton(name))
+    expect(document.activeElement).toBe(deleteButton(name))
+    return { user, send }
+  }
+
+  const gone = (name: string) =>
+    vi.waitFor(() =>
+      expect(screen.queryByRole('checkbox', { name })).toBeNull(),
+    )
+
+  it.each([
+    ['Milk', 'Brown bread'],
+    ['Brown bread', 'Eggs'],
+  ])('moves from %s to the next row', async (deleted, next) => {
+    const { send } = await startDelete(deleted)
+
+    send()
+    await gone(deleted)
+
+    expect(document.activeElement).toBe(deleteButton(next))
+  })
+
+  it('moves to the previous row from the last one', async () => {
+    const { send } = await startDelete('Eggs')
+
+    send()
+    await gone('Eggs')
+
+    expect(document.activeElement).toBe(deleteButton('Brown bread'))
+  })
+
+  it('moves to the name field when the list becomes empty', async () => {
+    const { send } = await startDelete('Milk', { items: [examples.milk] })
+
+    send()
+    await gone('Milk')
+
+    expect(document.activeElement).toBe(nameInput())
+  })
+
+  it.each([
+    ['the name field', () => nameInput()],
+    ['another Delete button', () => deleteButton('Eggs')],
+    ['the same row’s checkbox', () => checkbox('Milk')],
+  ])('does not move when it was on %s', async (_, elsewhere) => {
+    const { send } = await startDelete('Milk')
+    elsewhere().focus()
+    const focused = document.activeElement
+
+    send()
+    await gone('Milk')
+
+    // The checkbox leaves with its row, so focus is lost rather than moved.
+    expect(document.activeElement).toBe(
+      focused?.isConnected ? focused : document.body,
+    )
+  })
+
+  it('moves when a refetch drops the row before the delete answers', async () => {
+    const user = await renderWith(threeItems)
+    respond(404, examples.itemNotFound)
+    const sendList = respondLater()
+    await user.click(checkbox('Brown bread'))
+    await screen.findByText('That item is no longer on the list.')
+    const send = deleteLater()
+    await user.click(deleteButton('Milk'))
+
+    sendList(200, { items: [eggs] })
+    await gone('Milk')
+
+    expect(document.activeElement).toBe(deleteButton('Eggs'))
+    send()
+  })
+})

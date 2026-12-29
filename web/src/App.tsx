@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { flushSync } from 'react-dom'
 import {
   addItem,
   ApiError,
@@ -42,9 +43,32 @@ export function App() {
   // The changes confirmed since the latest refetch was sent, if it is pending.
   const sinceRefetch = useRef<Change[]>(undefined)
 
+  const nameInput = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  // Rows with a delete pending.
+  const deleting = useRef(new Set<string>())
+
   function apply(change: Change) {
     sinceRefetch.current?.push(change)
     setItems(change)
+  }
+
+  // If the update removes a row being deleted while its Delete button has
+  // focus, focus moves to the next row, else the previous one, else the field.
+  function keepingFocus(update: () => void) {
+    const buttons = [...(list.current?.querySelectorAll('button') ?? [])]
+    const index = buttons.findIndex((b) => b === document.activeElement)
+    const focused = buttons[index]
+    // Updates the page now, to see which rows are left.
+    flushSync(update)
+    if (!focused || focused.isConnected) return
+    if (!deleting.current.has(focused.dataset.id!)) return
+    const neighbours = [
+      ...buttons.slice(index + 1),
+      ...buttons.slice(0, index).reverse(),
+    ]
+    const target = neighbours.find((b) => b.isConnected) ?? nameInput.current
+    target?.focus()
   }
 
   // The response may predate changes made while it was pending, so they are
@@ -56,7 +80,9 @@ export function App() {
       const loaded = await listItems()
       // A later refetch replaces this one.
       if (sinceRefetch.current !== changes) return
-      setItems(changes.reduce((list, change) => change(list), loaded))
+      const latest = changes.reduce((items, change) => change(items), loaded)
+      // The list may already lack a row whose delete is still pending.
+      keepingFocus(() => setItems(latest))
     } catch {
       // The spec keeps the rows as they are and shows no further error.
     }
@@ -84,6 +110,7 @@ export function App() {
   async function handleAdd(event: FormEvent) {
     event.preventDefault()
     if (adding) return
+    setItemGone(false)
     setAdding(true)
     setAddError(undefined)
     try {
@@ -109,6 +136,7 @@ export function App() {
   /** Runs one request for a row, which accepts no other until it settles. */
   async function withRow(item: Item, action: () => Promise<void>) {
     if (pending.has(item.id)) return
+    setItemGone(false)
     setPending((current) => new Set(current).add(item.id))
     setRowErrors((current) => ({ ...current, [item.id]: undefined }))
     try {
@@ -147,11 +175,14 @@ export function App() {
 
   function handleDelete(item: Item) {
     return withRow(item, async () => {
+      deleting.current.add(item.id)
       try {
         await deleteItem(item.id)
-        apply(remove(item.id))
+        keepingFocus(() => apply(remove(item.id)))
       } catch {
         setRowError(item.id, `Could not delete ${item.name}. Try again.`)
+      } finally {
+        deleting.current.delete(item.id)
       }
     })
   }
@@ -179,6 +210,7 @@ export function App() {
             <div className="add-row">
               <input
                 id="new-item"
+                ref={nameInput}
                 type="text"
                 autoComplete="off"
                 value={name}
@@ -197,7 +229,7 @@ export function App() {
           {items.length === 0 ? (
             <p>The list is empty.</p>
           ) : (
-            <ul aria-label="Shopping list">
+            <ul aria-label="Shopping list" ref={list}>
               {items.map((item) => (
                 <li key={item.id}>
                   <label className={item.bought ? 'bought' : undefined}>
@@ -212,6 +244,7 @@ export function App() {
                   </label>
                   <button
                     type="button"
+                    data-id={item.id}
                     aria-label={`Delete ${item.name}`}
                     aria-disabled={pending.has(item.id)}
                     onClick={() => handleDelete(item)}
