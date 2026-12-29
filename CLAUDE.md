@@ -29,6 +29,14 @@ Each agent edits only its own folder.
 - Every behaviour change needs a test in the same branch.
 - API tests use a fresh in-memory SQLite database, never a file on disk or shared state.
 - iOS tests must run from the command line with `xcodebuild test`.
+- A failing test means the code is wrong until shown otherwise. Fix the
+  code, not the test.
+- Never change, delete, skip or loosen an existing test without the
+  user's approval. Stop and report the test, why it fails, and the change
+  you propose. A contract change the user approved is a valid reason, but
+  still ask.
+- Adding new tests is always fine, including in existing test files.
+- Exception: the empty placeholder tests Xcode generated may be replaced.
 
 ## Git
 
