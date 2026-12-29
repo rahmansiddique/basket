@@ -53,7 +53,8 @@ async function addItem(req, store) {
   return [201, store.add(name)];
 }
 
-async function updateItem(req, store, segment) {
+/** Decodes the ID segment of a path and checks that it is a UUID. */
+function parseId(segment) {
   let id;
   try {
     id = decodeURIComponent(segment);
@@ -61,21 +62,33 @@ async function updateItem(req, store, segment) {
     throw invalidRequest('Malformed item ID');
   }
   if (!UUID.test(id)) throw invalidRequest('Malformed item ID');
+  return id;
+}
 
+async function updateItem(req, store, segment) {
+  const id = parseId(segment);
   const bought = await readField(req, 'bought', 'boolean');
   const item = store.setBought(id, bought);
   if (!item) throw new ApiError(404, 'item_not_found', 'Item not found');
   return [200, item];
 }
 
+// The request body is never read: the contract says to ignore it.
+async function deleteItem(req, store, segment) {
+  store.remove(parseId(segment));
+  return [204];
+}
+
 const ROUTES = [
   { path: /^\/v1\/items$/, methods: { GET: listItems, POST: addItem } },
-  { path: /^\/v1\/items\/([^/]+)$/, methods: { PATCH: updateItem } },
+  { path: /^\/v1\/items\/([^/]+)$/, methods: { PATCH: updateItem, DELETE: deleteItem } },
 ];
 
 function send(res, status, body, headers = {}) {
   if (body === undefined) {
-    res.writeHead(status, { ...headers, 'Content-Length': 0 }).end();
+    // A 204 must not carry Content-Length (RFC 9110, section 8.6).
+    const length = status === 204 ? {} : { 'Content-Length': 0 };
+    res.writeHead(status, { ...headers, ...length }).end();
     return;
   }
   const json = JSON.stringify(body);

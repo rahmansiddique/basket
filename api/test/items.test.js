@@ -307,6 +307,99 @@ describe('PATCH /items/{id}', () => {
   });
 });
 
+describe('DELETE /items/{id}', () => {
+  function assertDeleted(response) {
+    assert.equal(response.status, 204);
+    assert.equal(response.body, undefined);
+    assert.equal(response.headers.get('content-type'), null);
+    assert.equal(response.headers.get('content-length'), null);
+  }
+
+  test('deletes only that item and returns 204 with no body', async (t) => {
+    const api = await start(t);
+    const milk = (await api.add('Milk')).body;
+    const bread = (await api.add('Brown bread')).body;
+    // The same name, so deletion must go by ID.
+    const moreMilk = (await api.add('Milk')).body;
+
+    assertDeleted(await api.call('DELETE', `/items/${milk.id}`));
+    assert.deepEqual((await api.list()).body.items, [bread, moreMilk]);
+  });
+
+  test('deletes a bought item', async (t) => {
+    const api = await start(t);
+    const item = (await api.add('Milk')).body;
+    await api.update(item.id, true);
+
+    assertDeleted(await api.call('DELETE', `/items/${item.id}`));
+    assert.deepEqual((await api.list()).body.items, []);
+  });
+
+  test('is permanent, and safe to retry', async (t) => {
+    const api = await start(t);
+    const item = (await api.add('Milk')).body;
+    const other = (await api.add('Brown bread')).body;
+
+    assertDeleted(await api.call('DELETE', `/items/${item.id}`));
+    assertDeleted(await api.call('DELETE', `/items/${item.id}`));
+    assertError(await api.update(item.id, true), 404, 'item_not_found');
+    assert.deepEqual((await api.list()).body.items, [other]);
+  });
+
+  test('returns 204 for an ID that never existed, and changes nothing', async (t) => {
+    const api = await start(t);
+    const item = (await api.add('Milk')).body;
+
+    assertDeleted(await api.call('DELETE', `/items/${MISSING_ID}`));
+    assert.deepEqual((await api.list()).body.items, [item]);
+  });
+
+  test('returns 400 invalid_request for a malformed ID', async (t) => {
+    const api = await start(t);
+    const item = (await api.add('Milk')).body;
+    const ids = [
+      'abc',
+      '1',
+      item.id.replaceAll('-', ''),
+      `${item.id}0`,
+      `%20${item.id}`,
+      `{${item.id}}`,
+      '%zz',
+    ];
+    for (const id of ids) {
+      assertError(await api.call('DELETE', `/items/${id}`), 400, 'invalid_request');
+    }
+    assert.deepEqual((await api.list()).body.items, [item]);
+  });
+
+  const ignoredBodies = {
+    'empty': { body: '' },
+    'JSON': { body: `{"id":"${MISSING_ID}","extra":1}` },
+    'malformed JSON': { body: '{"id":' },
+    'text/plain': { body: 'text', type: 'text/plain' },
+    'no Content-Type': { body: Buffer.from([0xff, 0x00]), type: null },
+    'large': { body: 'x'.repeat(1_000_000) },
+  };
+  for (const [label, options] of Object.entries(ignoredBodies)) {
+    test(`ignores a request body: ${label}`, async (t) => {
+      const api = await start(t);
+      const item = (await api.add('Milk')).body;
+
+      assertDeleted(await api.call('DELETE', `/items/${item.id}`, options));
+      assert.deepEqual((await api.list()).body.items, []);
+      // A malformed ID is still rejected when there is a body.
+      assertError(await api.call('DELETE', '/items/abc', options), 400, 'invalid_request');
+    });
+  }
+
+  test('returns 500 internal_error on an unexpected failure', async (t) => {
+    const api = await start(t);
+    api.closeStore();
+    assertError(await api.call('DELETE', `/items/${MISSING_ID}`), 500, 'internal_error');
+    assert.equal(api.errors.length, 1);
+  });
+});
+
 describe('outside the contract', () => {
   test('unknown paths get an empty 404', async (t) => {
     const api = await start(t);
@@ -332,8 +425,8 @@ describe('outside the contract', () => {
     const list = await api.call('DELETE', '/items');
     assert.equal(list.status, 405);
     assert.equal(list.headers.get('allow'), 'GET, POST');
-    const item = await api.call('DELETE', `/items/${MISSING_ID}`);
+    const item = await api.call('PUT', `/items/${MISSING_ID}`);
     assert.equal(item.status, 405);
-    assert.equal(item.headers.get('allow'), 'PATCH');
+    assert.equal(item.headers.get('allow'), 'PATCH, DELETE');
   });
 });
