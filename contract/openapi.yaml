@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Basket API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     One shared shopping list, with no accounts. Anyone who can reach the API
     can read and change the list, so run it only locally or on a trusted
@@ -211,6 +211,44 @@ paths:
                     error:
                       code: item_not_found
                       message: Item not found
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [items]
+      operationId: deleteItem
+      summary: Delete an item
+      description: |
+        Permanently deletes the item. If no item has this ID, because it was
+        already deleted or never existed, the request succeeds and changes
+        nothing, so it is safe to retry.
+
+        The request needs no body. The server ignores one if it is sent.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: |
+            The item's `id`, exactly as received from the API. The server
+            returns 400 `invalid_request` if it is not a UUID.
+          schema:
+            type: string
+          example: a94e6d02-1c5b-4f7a-8e23-60b7d9f1c4a8
+      responses:
+        "204":
+          description: No item has this ID any more. The response has no body.
+        "400":
+          description: "`invalid_request`: the ID is malformed."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                invalidId:
+                  summary: The ID is malformed
+                  value:
+                    error:
+                      code: invalid_request
+                      message: Malformed item ID
         "500":
           $ref: "#/components/responses/InternalError"
 
