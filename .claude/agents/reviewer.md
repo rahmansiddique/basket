@@ -1,4 +1,3 @@
-
 ---
 name: reviewer
 description: Reviews one agent's branch against the contract and team rules before the user merges it. Read-only.
