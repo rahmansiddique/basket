@@ -518,6 +518,48 @@ describe('marking an item that someone else deleted', () => {
   })
 })
 
+describe('an add that answers after its item is gone', () => {
+  /** Adds Eggs, unanswered, then gets it in a refetched list. */
+  async function addSlowly() {
+    const user = await renderWith(examples.itemList)
+    const sendAdded = respondLater()
+    await user.type(nameInput(), 'Eggs{Enter}')
+    respond(404, examples.itemNotFound)
+    respond(200, { items: [examples.milk, eggs] })
+    await user.click(checkbox('Brown bread'))
+    await screen.findByRole('checkbox', { name: 'Eggs' })
+    return { user, sendAdded }
+  }
+
+  const addSettled = () =>
+    vi.waitFor(() => expect(addButton().textContent).toBe('Add'))
+
+  it('does not bring back an item the person deleted', async () => {
+    const { user, sendAdded } = await addSlowly()
+    respondDeleted()
+    await user.click(deleteButton('Eggs'))
+    await vi.waitFor(() => expect(itemNames()).toEqual(['Milk']))
+
+    sendAdded(201, eggs)
+    await addSettled()
+
+    expect(itemNames()).toEqual(['Milk'])
+  })
+
+  it('does not bring back an item found to be deleted by a mark', async () => {
+    const { user, sendAdded } = await addSlowly()
+    respond(404, examples.itemNotFound)
+    respond(200, { items: [examples.milk] })
+    await user.click(checkbox('Eggs'))
+    await vi.waitFor(() => expect(itemNames()).toEqual(['Milk']))
+
+    sendAdded(201, eggs)
+    await addSettled()
+
+    expect(itemNames()).toEqual(['Milk'])
+  })
+})
+
 const threeItems = { items: [examples.milk, examples.brownBread, eggs] }
 
 describe('clearing the message about a deleted item', () => {

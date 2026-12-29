@@ -53,6 +53,15 @@ export function App() {
     setItems(change)
   }
 
+  // IDs found deleted since the latest add was sent. A refetch can show the new
+  // item before the add answers, so it may be deleted by then.
+  const deletedSinceAdd = useRef(new Set<string>())
+
+  function removeDeleted(id: string) {
+    deletedSinceAdd.current.add(id)
+    apply(remove(id))
+  }
+
   // If the update removes a row being deleted while its Delete button has
   // focus, focus moves to the next row, else the previous one, else the field.
   function keepingFocus(update: () => void) {
@@ -113,10 +122,13 @@ export function App() {
     setItemGone(false)
     setAdding(true)
     setAddError(undefined)
+    const deleted = new Set<string>()
+    deletedSinceAdd.current = deleted
     try {
       const added = await addItem(name)
       // The list is oldest first, so a new item goes at the end.
       apply((current) =>
+        deleted.has(added.id) ||
         current.some((item) => item.id === added.id)
           ? current
           : [...current, added],
@@ -163,7 +175,7 @@ export function App() {
         )
       } catch (error) {
         if (errorCode(error) === 'item_not_found') {
-          apply(remove(item.id))
+          removeDeleted(item.id)
           setItemGone(true)
           void refetch()
         } else {
@@ -178,7 +190,7 @@ export function App() {
       deleting.current.add(item.id)
       try {
         await deleteItem(item.id)
-        keepingFocus(() => apply(remove(item.id)))
+        keepingFocus(() => removeDeleted(item.id))
       } catch {
         setRowError(item.id, `Could not delete ${item.name}. Try again.`)
       } finally {
