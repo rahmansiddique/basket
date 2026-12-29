@@ -687,3 +687,79 @@ struct MarkingADeletedItemTests {
         #expect(transport.requests.count == 5)
     }
 }
+
+// MARK: - Overlapping requests
+
+@MainActor
+struct OverlappingRequestTests {
+    @Test func anEarlierRefreshThatFailsKeepsTheItemGoneMessage() async throws {
+        let transport = FakeTransport(
+            .response(200, Example.items),
+            .held,
+            .response(404, Example.itemNotFound),
+            .response(200, onlyMilk)
+        )
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        let refresh = Task { await store.load() }
+        await transport.waitUntilHeld()
+        await store.setBought(true, for: bread)
+        await transport.release(500, Example.internalError)
+        await refresh.value
+
+        #expect(store.problem == .itemGone)
+        #expect(store.items.map(\.name) == ["Milk"])
+    }
+
+    @Test func aLateAddDoesNotBringBackADeletedItem() async throws {
+        let transport = FakeTransport(
+            .response(200, Example.empty),
+            .held,
+            .response(200, "{\"items\":[\(Example.added)]}"),
+            .response(204, "")
+        )
+        let store = makeStore(transport)
+        await store.load()
+        store.draft = "Brown bread"
+
+        let add = Task { await store.addDraft() }
+        await transport.waitUntilHeld()
+        await store.load()
+        let bread = try #require(store.items.last)
+        await store.delete(bread)
+        await transport.release(201, Example.added)
+        await add.value
+
+        #expect(store.items.isEmpty)
+        #expect(store.draft == "")
+        #expect(store.problem == nil)
+    }
+
+    @Test func aLateAddDoesNotBringBackAnItemFoundToBeGone() async throws {
+        let transport = FakeTransport(
+            .response(200, Example.empty),
+            .held,
+            .response(200, "{\"items\":[\(Example.added)]}"),
+            .response(404, Example.itemNotFound),
+            .response(200, Example.empty)
+        )
+        let store = makeStore(transport)
+        await store.load()
+        store.draft = "Brown bread"
+
+        let add = Task { await store.addDraft() }
+        await transport.waitUntilHeld()
+        await store.load()
+        let bread = try #require(store.items.last)
+        await store.setBought(true, for: bread)
+        await transport.release(201, Example.added)
+        await add.value
+
+        #expect(store.items.isEmpty)
+        #expect(store.draft == "")
+        // The add succeeded, so the only message is the one about the mark.
+        #expect(store.problem == .itemGone)
+    }
+}

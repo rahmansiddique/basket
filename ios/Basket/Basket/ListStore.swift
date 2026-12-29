@@ -43,6 +43,8 @@ final class ListStore {
 
     /// Counts successful changes, to spot a list fetched before one of them.
     private var revision = 0
+    /// IDs removed while an add is pending, in case it answers with one of them.
+    private var removedWhileAdding: Set<String> = []
     private let api: BasketAPI
 
     init(api: BasketAPI) {
@@ -76,7 +78,8 @@ final class ListStore {
         } catch {
             if phase != .loaded {
                 phase = .failed
-            } else if reportingFailedRefresh {
+            } else if reportingFailedRefresh && problem != .itemGone {
+                // A refresh that overlapped a mark must not hide that message.
                 problem = .refreshFailed
             }
         }
@@ -86,12 +89,15 @@ final class ListStore {
         guard canAdd else { return }
         let name = draft
         isAdding = true
-        defer { isAdding = false }
+        defer {
+            isAdding = false
+            removedWhileAdding = []
+        }
         do {
             let item = try await api.addItem(name: name)
             revision += 1
             // A new item is the newest, so it goes last.
-            if !replace(item) {
+            if !removedWhileAdding.contains(item.id), !replace(item) {
                 items.append(item)
             }
             if draft == name {
@@ -140,6 +146,9 @@ final class ListStore {
     private func remove(_ id: String) {
         // A list requested before now may still hold the item.
         revision += 1
+        if isAdding {
+            removedWhileAdding.insert(id)
+        }
         items.removeAll { $0.id == id }
     }
 
