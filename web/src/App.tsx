@@ -65,18 +65,21 @@ export function App() {
   // If the update removes a row being deleted while its Delete button has
   // focus, focus moves to the next row, else the previous one, else the field.
   function keepingFocus(update: () => void) {
-    const buttons = [...(list.current?.querySelectorAll('button') ?? [])]
+    const rowButtons = () => [
+      ...(list.current?.querySelectorAll('button') ?? []),
+    ]
+    const buttons = rowButtons()
     const index = buttons.findIndex((b) => b === document.activeElement)
     const focused = buttons[index]
     // Updates the page now, to see which rows are left.
     flushSync(update)
     if (!focused || focused.isConnected) return
     if (!deleting.current.has(focused.dataset.id!)) return
-    const neighbours = [
-      ...buttons.slice(index + 1),
-      ...buttons.slice(0, index).reverse(),
-    ]
-    const target = neighbours.find((b) => b.isConnected) ?? nameInput.current
+    // The next row is the one after the earlier rows that are still there. It
+    // may be one that the update added.
+    const position = buttons.slice(0, index).filter((b) => b.isConnected).length
+    const after = rowButtons()
+    const target = after[position] ?? after.at(-1) ?? nameInput.current
     target?.focus()
   }
 

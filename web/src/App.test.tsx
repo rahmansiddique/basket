@@ -706,6 +706,34 @@ describe('focus after a delete', () => {
     )
   })
 
+  const jam = {
+    ...eggs,
+    id: '6c1e5a90-3b7d-4f24-9a8c-d2e0b4f71a35',
+    name: 'Jam',
+  }
+
+  it.each([
+    ['the only row', examples.itemList, 'Milk', [jam]],
+    ['the last row', threeItems, 'Eggs', [examples.milk, jam]],
+  ])(
+    'moves to a row the refetch added when it drops %s',
+    async (_, list, deleted, refetched) => {
+      const user = await renderWith(list)
+      respond(404, examples.itemNotFound)
+      const sendList = respondLater()
+      await user.click(checkbox('Brown bread'))
+      await screen.findByText('That item is no longer on the list.')
+      const send = deleteLater()
+      await user.click(deleteButton(deleted))
+
+      sendList(200, { items: refetched })
+      await gone(deleted)
+
+      expect(document.activeElement).toBe(deleteButton('Jam'))
+      send()
+    },
+  )
+
   it('moves when a refetch drops the row before the delete answers', async () => {
     const user = await renderWith(threeItems)
     respond(404, examples.itemNotFound)
