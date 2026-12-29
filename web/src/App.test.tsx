@@ -266,13 +266,254 @@ describe('marking an item', () => {
   it('says when the item was not found', async () => {
     const user = await renderWith(examples.itemList)
     respond(404, examples.itemNotFound)
+    const sendList = respondLater()
 
     await user.click(checkbox('Brown bread'))
 
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toBe(
-      'Brown bread was not found. Reload the page to see the current list.',
+    expect(alert.textContent).toBe('That item is no longer on the list.')
+    // The row goes before the refetch answers.
+    expect(itemNames()).toEqual(['Milk'])
+    expect(sentRequest(2)).toMatchObject({ url: '/v1/items', method: 'GET' })
+
+    sendList(200, { items: [examples.milk, eggs] })
+    await screen.findByRole('checkbox', { name: 'Eggs' })
+    expect(itemNames()).toEqual(['Milk', 'Eggs'])
+    expect(screen.getByRole('alert').textContent).toBe(
+      'That item is no longer on the list.',
     )
+  })
+})
+
+// Made up, for lists that differ from the contract's examples.
+const eggs = {
+  id: '0d9b7f4e-2a61-4c38-b5e9-8f13c6a2d470',
+  name: 'Eggs',
+  bought: false,
+  createdAt: '2026-12-29T08:50:00Z',
+}
+
+/** Item names only, leaving out each row's Delete button and messages. */
+const itemNames = () =>
+  screen
+    .queryAllByRole('checkbox')
+    .map((box) => box.closest('label')?.textContent)
+
+const deleteButton = (name: string) =>
+  screen.getByRole('button', { name: `Delete ${name}` })
+
+function respondDeleted() {
+  fakeFetch.mockResolvedValueOnce(new Response(null, { status: 204 }))
+}
+
+function deleteLater() {
+  let send!: () => void
+  fakeFetch.mockReturnValueOnce(
+    new Promise((resolve) => {
+      send = () => resolve(new Response(null, { status: 204 }))
+    }),
+  )
+  return send
+}
+
+const isDisabled = (element: HTMLElement) =>
+  element.getAttribute('aria-disabled') === 'true'
+
+describe('deleting an item', () => {
+  it('has a visible Delete button on each row, named after the item', async () => {
+    await renderWith(examples.itemList)
+
+    expect(deleteButton('Milk').textContent).toBe('Delete')
+    expect(deleteButton('Brown bread').textContent).toBe('Delete')
+  })
+
+  it('removes the row with no confirmation and no message', async () => {
+    const user = await renderWith(examples.itemList)
+    respondDeleted()
+
+    await user.click(deleteButton('Brown bread'))
+
+    await vi.waitFor(() => expect(itemNames()).toEqual(['Milk']))
+    expect(sentRequest(1)).toEqual({
+      url: `/v1/items/${examples.brownBread.id}`,
+      method: 'DELETE',
+      contentType: null,
+      body: undefined,
+    })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(fakeFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows the empty state after the last item is deleted', async () => {
+    const user = await renderWith({ items: [examples.milk] })
+    respondDeleted()
+
+    await user.click(deleteButton('Milk'))
+
+    expect(await screen.findByText('The list is empty.')).toBeTruthy()
+  })
+
+  it('keeps the row, locked, while pending', async () => {
+    const user = await renderWith(examples.itemList)
+    const send = deleteLater()
+
+    await user.click(deleteButton('Brown bread'))
+    await user.click(deleteButton('Brown bread'))
+    await user.click(checkbox('Brown bread'))
+
+    expect(itemNames()).toEqual(['Milk', 'Brown bread'])
+    expect(isDisabled(deleteButton('Brown bread'))).toBe(true)
+    expect(isDisabled(checkbox('Brown bread'))).toBe(true)
     expect(checkbox('Brown bread').checked).toBe(false)
+    expect(fakeFetch).toHaveBeenCalledTimes(2)
+
+    send()
+    await vi.waitFor(() => expect(itemNames()).toEqual(['Milk']))
+  })
+
+  it('cannot delete a row while a mark is pending', async () => {
+    const user = await renderWith(examples.itemList)
+    const send = respondLater()
+
+    await user.click(checkbox('Brown bread'))
+    await user.click(deleteButton('Brown bread'))
+
+    expect(isDisabled(deleteButton('Brown bread'))).toBe(true)
+    expect(fakeFetch).toHaveBeenCalledTimes(2)
+
+    send(200, examples.brownBreadBought)
+    await vi.waitFor(() =>
+      expect(isDisabled(deleteButton('Brown bread'))).toBe(false),
+    )
+  })
+
+  it('leaves other rows usable while pending', async () => {
+    const user = await renderWith(examples.itemList)
+    const send = deleteLater()
+    respond(200, { ...examples.milk, bought: false })
+
+    await user.click(deleteButton('Brown bread'))
+    expect(isDisabled(deleteButton('Milk'))).toBe(false)
+    await user.click(checkbox('Milk'))
+
+    await vi.waitFor(() => expect(checkbox('Milk').checked).toBe(false))
+    respondDeleted()
+    await user.click(deleteButton('Milk'))
+    await vi.waitFor(() => expect(itemNames()).toEqual(['Brown bread']))
+
+    send()
+    await screen.findByText('The list is empty.')
+  })
+
+  it.each([
+    ['500', () => respond(500, examples.internalError)],
+    ['400', () => respond(400, examples.invalidId)],
+    [
+      'no response',
+      () => fakeFetch.mockRejectedValueOnce(new TypeError('Failed to fetch')),
+    ],
+  ])('keeps a usable row after a failure (%s)', async (_, fail) => {
+    const user = await renderWith(examples.itemList)
+    fail()
+
+    await user.click(deleteButton('Brown bread'))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Could not delete Brown bread. Try again.')
+    expect(itemNames()).toEqual(['Milk', 'Brown bread'])
+    expect(isDisabled(deleteButton('Brown bread'))).toBe(false)
+    expect(isDisabled(checkbox('Brown bread'))).toBe(false)
+
+    respondDeleted()
+    await user.click(deleteButton('Brown bread'))
+
+    await vi.waitFor(() => expect(itemNames()).toEqual(['Milk']))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
+describe('marking an item that someone else deleted', () => {
+  /** Marks Brown bread, gets a 404, and leaves the refetch unanswered. */
+  async function markDeleted(list: unknown = examples.itemList) {
+    const user = await renderWith(list)
+    respond(404, examples.itemNotFound)
+    const sendList = respondLater()
+    await user.click(checkbox('Brown bread'))
+    await screen.findByText('That item is no longer on the list.')
+    return { user, sendList }
+  }
+
+  it.each([
+    [
+      'a server error',
+      () => respond(500, examples.internalError),
+    ],
+    [
+      'no response',
+      () => fakeFetch.mockRejectedValueOnce(new TypeError('Failed to fetch')),
+    ],
+  ])('keeps the other rows if the refetch gets %s', async (_, fail) => {
+    const user = await renderWith(examples.itemList)
+    respond(404, examples.itemNotFound)
+    fail()
+
+    await user.click(checkbox('Brown bread'))
+    await screen.findByText('That item is no longer on the list.')
+    await vi.waitFor(() => expect(fakeFetch).toHaveBeenCalledTimes(3))
+    // Let the failure be handled.
+    await new Promise((resolve) => setTimeout(resolve))
+
+    expect(itemNames()).toEqual(['Milk'])
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual([
+      'That item is no longer on the list.',
+    ])
+  })
+
+  it('does not bring back an item deleted while the list was pending', async () => {
+    const { user, sendList } = await markDeleted()
+    respondDeleted()
+    await user.click(deleteButton('Milk'))
+    await screen.findByText('The list is empty.')
+
+    sendList(200, { items: [examples.milk, eggs] })
+
+    await screen.findByRole('checkbox', { name: 'Eggs' })
+    expect(itemNames()).toEqual(['Eggs'])
+  })
+
+  it('keeps additions and marks made while the list was pending', async () => {
+    const { user, sendList } = await markDeleted()
+    respond(201, eggs)
+    await user.type(nameInput(), 'Eggs{Enter}')
+    await screen.findByRole('checkbox', { name: 'Eggs' })
+    respond(200, { ...examples.milk, bought: false })
+    await user.click(checkbox('Milk'))
+    await vi.waitFor(() => expect(checkbox('Milk').checked).toBe(false))
+
+    // Sent before either change, with one more item from someone else.
+    const jam = { ...eggs, id: '6c1e5a90-3b7d-4f24-9a8c-d2e0b4f71a35', name: 'Jam' }
+    sendList(200, { items: [examples.milk, jam] })
+
+    await screen.findByRole('checkbox', { name: 'Jam' })
+    expect(itemNames()).toEqual(['Milk', 'Jam', 'Eggs'])
+    expect(checkbox('Milk').checked).toBe(false)
+  })
+
+  it('ignores a list that a later refetch replaced', async () => {
+    const { user, sendList } = await markDeleted({
+      items: [examples.milk, examples.brownBread, eggs],
+    })
+    respond(404, examples.itemNotFound)
+    const sendLater = respondLater()
+    await user.click(checkbox('Eggs'))
+    await vi.waitFor(() => expect(fakeFetch).toHaveBeenCalledTimes(5))
+
+    sendLater(200, { items: [] })
+    await screen.findByText('The list is empty.')
+    sendList(200, { items: [examples.milk, eggs] })
+    await new Promise((resolve) => setTimeout(resolve))
+
+    expect(itemNames()).toEqual([])
   })
 })

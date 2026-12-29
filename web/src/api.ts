@@ -24,12 +24,17 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`/v1${path}`, init)
   if (!response.ok) {
     const body = await response.json().catch(() => undefined)
     throw new ApiError(response.status, body?.error?.code)
   }
+  return response
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await send(path, init)
   return (await response.json()) as T
 }
 
@@ -50,9 +55,13 @@ export function addItem(name: string): Promise<Item> {
   return request<Item>('/items', withJson('POST', { name }))
 }
 
+const itemPath = (id: string) => `/items/${encodeURIComponent(id)}`
+
 export function setBought(id: string, bought: boolean): Promise<Item> {
-  return request<Item>(
-    `/items/${encodeURIComponent(id)}`,
-    withJson('PATCH', { bought }),
-  )
+  return request<Item>(itemPath(id), withJson('PATCH', { bought }))
+}
+
+/** Succeeds with no body, also when no item has the ID. */
+export async function deleteItem(id: string): Promise<void> {
+  await send(itemPath(id), { method: 'DELETE' })
 }

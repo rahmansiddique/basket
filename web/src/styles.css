@@ -30,7 +30,24 @@ ul {
   list-style: none;
 }
 
+li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.5rem;
+}
+
+li button[aria-disabled='true'] {
+  opacity: 0.6;
+}
+
+li [role='alert'] {
+  flex-basis: 100%;
+}
+
 li label {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: baseline;
   gap: 0.5rem;

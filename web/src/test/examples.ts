@@ -31,6 +31,10 @@ export const invalidName = {
   },
 }
 
+export const invalidId = {
+  error: { code: 'invalid_request', message: 'Malformed item ID' },
+}
+
 export const itemNotFound = {
   error: { code: 'item_not_found', message: 'Item not found' },
 }
