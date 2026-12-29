@@ -40,6 +40,12 @@ struct BasketAPI {
         return try await send(request, expecting: 200)
     }
 
+    /// Safe to retry: it succeeds even if no item has the ID any more.
+    func deleteItem(id: String) async throws {
+        let (data, response) = try await transport.data(for: request("DELETE", "items", id))
+        try check(response, data, is: 204)
+    }
+
     private func request(_ method: String, _ path: String...) -> URLRequest {
         let url = path.reduce(baseURL) { $0.appending(component: $1) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -57,17 +63,21 @@ struct BasketAPI {
         expecting status: Int
     ) async throws -> Response {
         let (data, response) = try await transport.data(for: request)
+        try check(response, data, is: status)
+        do {
+            return try JSONDecoder().decode(Response.self, from: data)
+        } catch {
+            throw APIError.unexpectedResponse(status: status)
+        }
+    }
+
+    private func check(_ response: URLResponse, _ data: Data, is status: Int) throws {
         let received = (response as? HTTPURLResponse)?.statusCode
 
         guard let received, received == status else {
             if let received, let body = try? JSONDecoder().decode(ErrorResponse.self, from: data) {
                 throw APIError.server(status: received, code: body.error.code)
             }
-            throw APIError.unexpectedResponse(status: received)
-        }
-        do {
-            return try JSONDecoder().decode(Response.self, from: data)
-        } catch {
             throw APIError.unexpectedResponse(status: received)
         }
     }

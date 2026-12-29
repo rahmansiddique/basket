@@ -435,3 +435,331 @@ struct MarkingTests {
         #expect(transport.requests.map(\.httpMethod) == ["GET", "PATCH", "GET"])
     }
 }
+
+// MARK: - Deleting
+
+private let onlyMilk = """
+    {"items":[{"id":"3f2b8c1e-7a4d-4e59-9b06-5d1c2a8e7f30","name":"Milk","bought":true,"createdAt":"2026-12-29T08:46:00Z"}]}
+    """
+
+@MainActor
+struct DeletingTests {
+    @Test func sendsTheDeleteAndRemovesTheRowWithoutAMessage() async throws {
+        let transport = FakeTransport(.response(200, Example.items), .response(204, ""))
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        await store.delete(bread)
+
+        #expect(store.items.map(\.name) == ["Milk"])
+        #expect(store.problem == nil)
+        #expect(store.updatingIDs.isEmpty)
+        #expect(transport.requests.count == 2)
+        let request = try #require(transport.requests.last)
+        #expect(request.httpMethod == "DELETE")
+        #expect(request.url?.absoluteString == "http://localhost:3000/v1/items/\(Example.breadID)")
+        #expect(request.httpBody == nil)
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == nil)
+    }
+
+    @Test func theRowStaysAndAcceptsNoOtherActionWhilePending() async throws {
+        let transport = FakeTransport(.response(200, Example.items), .held, .response(204, ""))
+        let store = makeStore(transport)
+        await store.load()
+        let milk = try #require(store.items.first)
+        let bread = try #require(store.items.last)
+
+        let delete = Task { await store.delete(bread) }
+        await transport.waitUntilHeld()
+        #expect(store.items.map(\.name) == ["Milk", "Brown bread"])
+        #expect(store.updatingIDs == [Example.breadID])
+        await store.delete(bread)
+        await store.setBought(true, for: bread)
+        #expect(transport.requests.count == 2)
+
+        // Other rows still work.
+        await store.delete(milk)
+        #expect(store.items.map(\.name) == ["Brown bread"])
+        #expect(store.updatingIDs == [Example.breadID])
+
+        await transport.release(204, "")
+        await delete.value
+        #expect(store.items.isEmpty)
+        #expect(store.updatingIDs.isEmpty)
+        #expect(transport.requests.map(\.httpMethod) == ["GET", "DELETE", "DELETE"])
+    }
+
+    @Test func aRowBeingMarkedCannotBeDeleted() async throws {
+        let transport = FakeTransport(.response(200, Example.items), .held)
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        let update = Task { await store.setBought(true, for: bread) }
+        await transport.waitUntilHeld()
+        await store.delete(bread)
+        await transport.release(200, Example.bought)
+        await update.value
+
+        #expect(transport.requests.map(\.httpMethod) == ["GET", "PATCH"])
+        #expect(store.items.count == 2)
+    }
+
+    @Test(arguments: [
+        FakeReply(status: 400, body: Example.invalidID),
+        FakeReply(status: 500, body: Example.internalError),
+        FakeReply(status: 502, body: ""),
+        FakeReply(status: 200, body: ""),
+        // Not in the contract for DELETE, so it is an ordinary failure.
+        FakeReply(status: 404, body: Example.itemNotFound),
+    ])
+    func aFailedDeleteKeepsTheRowAndSaysSo(reply: FakeReply) async throws {
+        let transport = FakeTransport(
+            .response(200, Example.items),
+            .response(reply.status, reply.body)
+        )
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        await store.delete(bread)
+
+        #expect(store.items.map(\.name) == ["Milk", "Brown bread"])
+        #expect(store.problem == .deleteFailed)
+        #expect(store.problem?.message == "Couldn't delete the item. Try again.")
+        #expect(store.updatingIDs.isEmpty)
+        #expect(transport.requests.count == 2)
+    }
+
+    @Test(arguments: [URLError.Code.timedOut, .cannotConnectToHost, .networkConnectionLost])
+    func aDeleteWithNoResponseKeepsTheRowWhichCanBeUsedAgain(code: URLError.Code) async throws {
+        let transport = FakeTransport(
+            .response(200, Example.items),
+            .failure(code),
+            .response(204, "")
+        )
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        await store.delete(bread)
+
+        #expect(store.items.count == 2)
+        #expect(store.problem == .deleteFailed)
+        #expect(store.updatingIDs.isEmpty)
+
+        await store.delete(bread)
+        #expect(store.items.map(\.name) == ["Milk"])
+    }
+
+    @Test func aListRequestedBeforeADeleteDoesNotBringTheItemBack() async throws {
+        let transport = FakeTransport(
+            .response(200, Example.items),
+            .held,
+            .response(204, ""),
+            .response(200, onlyMilk)
+        )
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        let refresh = Task { await store.load() }
+        await transport.waitUntilHeld()
+        await store.delete(bread)
+        await transport.release(200, Example.items)
+        await refresh.value
+
+        #expect(store.items.map(\.name) == ["Milk"])
+        #expect(transport.requests.map(\.httpMethod) == ["GET", "GET", "DELETE", "GET"])
+    }
+
+    @Test func aStaleListIsDroppedEvenIfFetchingAgainFails() async throws {
+        let transport = FakeTransport(
+            .response(200, Example.items),
+            .held,
+            .response(204, ""),
+            .response(500, Example.internalError)
+        )
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        let refresh = Task { await store.load() }
+        await transport.waitUntilHeld()
+        await store.delete(bread)
+        await transport.release(200, Example.items)
+        await refresh.value
+
+        #expect(store.items.map(\.name) == ["Milk"])
+        #expect(store.problem == .refreshFailed)
+    }
+}
+
+// MARK: - Marking an item that someone else deleted
+
+@MainActor
+struct MarkingADeletedItemTests {
+    @Test func removesTheRowAndSaysSoBeforeTheRefetchAnswers() async throws {
+        let transport = FakeTransport(
+            .response(200, Example.items),
+            .response(404, Example.itemNotFound),
+            .held
+        )
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        let update = Task { await store.setBought(true, for: bread) }
+        await transport.waitUntilHeld()
+
+        #expect(store.items.map(\.name) == ["Milk"])
+        #expect(store.problem?.message == "That item is no longer on the list.")
+
+        await transport.release(200, Example.empty)
+        await update.value
+        #expect(store.items.isEmpty)
+        #expect(store.problem == .itemGone)
+    }
+
+    @Test(arguments: [
+        FakeTransport.Reply.response(500, Example.internalError),
+        .response(200, "not JSON"),
+        .failure(.cannotConnectToHost),
+    ])
+    private func aFailedRefetchKeepsTheRowsAndOnlyThatMessage(refetch: FakeTransport.Reply) async throws {
+        let transport = FakeTransport(
+            .response(200, Example.items),
+            .response(404, Example.itemNotFound),
+            refetch
+        )
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        await store.setBought(true, for: bread)
+
+        #expect(store.phase == .loaded)
+        #expect(store.items.map(\.name) == ["Milk"])
+        #expect(store.problem == .itemGone)
+        #expect(transport.requests.count == 3)
+    }
+
+    @Test func aFailedRefetchShowsNothingOnceTheMessageIsDismissed() async throws {
+        let transport = FakeTransport(
+            .response(200, Example.items),
+            .response(404, Example.itemNotFound),
+            .held
+        )
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        let update = Task { await store.setBought(true, for: bread) }
+        await transport.waitUntilHeld()
+        store.problem = nil
+        await transport.release(500, Example.internalError)
+        await update.value
+
+        #expect(store.problem == nil)
+    }
+
+    @Test func aListRequestedEarlierDoesNotBringTheItemBack() async throws {
+        let transport = FakeTransport(
+            .response(200, Example.items),
+            .held,
+            .response(404, Example.itemNotFound),
+            // The refetch fails, so only the stale list could restore the row.
+            .response(500, Example.internalError),
+            .response(200, onlyMilk)
+        )
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        let refresh = Task { await store.load() }
+        await transport.waitUntilHeld()
+        await store.setBought(true, for: bread)
+        await transport.release(200, Example.items)
+        await refresh.value
+
+        #expect(store.items.map(\.name) == ["Milk"])
+        #expect(transport.requests.count == 5)
+    }
+}
+
+// MARK: - Overlapping requests
+
+@MainActor
+struct OverlappingRequestTests {
+    @Test func anEarlierRefreshThatFailsKeepsTheItemGoneMessage() async throws {
+        let transport = FakeTransport(
+            .response(200, Example.items),
+            .held,
+            .response(404, Example.itemNotFound),
+            .response(200, onlyMilk)
+        )
+        let store = makeStore(transport)
+        await store.load()
+        let bread = try #require(store.items.last)
+
+        let refresh = Task { await store.load() }
+        await transport.waitUntilHeld()
+        await store.setBought(true, for: bread)
+        await transport.release(500, Example.internalError)
+        await refresh.value
+
+        #expect(store.problem == .itemGone)
+        #expect(store.items.map(\.name) == ["Milk"])
+    }
+
+    @Test func aLateAddDoesNotBringBackADeletedItem() async throws {
+        let transport = FakeTransport(
+            .response(200, Example.empty),
+            .held,
+            .response(200, "{\"items\":[\(Example.added)]}"),
+            .response(204, "")
+        )
+        let store = makeStore(transport)
+        await store.load()
+        store.draft = "Brown bread"
+
+        let add = Task { await store.addDraft() }
+        await transport.waitUntilHeld()
+        await store.load()
+        let bread = try #require(store.items.last)
+        await store.delete(bread)
+        await transport.release(201, Example.added)
+        await add.value
+
+        #expect(store.items.isEmpty)
+        #expect(store.draft == "")
+        #expect(store.problem == nil)
+    }
+
+    @Test func aLateAddDoesNotBringBackAnItemFoundToBeGone() async throws {
+        let transport = FakeTransport(
+            .response(200, Example.empty),
+            .held,
+            .response(200, "{\"items\":[\(Example.added)]}"),
+            .response(404, Example.itemNotFound),
+            .response(200, Example.empty)
+        )
+        let store = makeStore(transport)
+        await store.load()
+        store.draft = "Brown bread"
+
+        let add = Task { await store.addDraft() }
+        await transport.waitUntilHeld()
+        await store.load()
+        let bread = try #require(store.items.last)
+        await store.setBought(true, for: bread)
+        await transport.release(201, Example.added)
+        await add.value
+
+        #expect(store.items.isEmpty)
+        #expect(store.draft == "")
+        // The add succeeded, so the only message is the one about the mark.
+        #expect(store.problem == .itemGone)
+    }
+}
