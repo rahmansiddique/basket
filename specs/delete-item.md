@@ -41,6 +41,16 @@ When `PATCH` returns `404 item_not_found`, both apps:
 3. Refetch the list. If that fails, keep the remaining rows and this message,
    and show no other error.
 
+### Web only
+
+- **Clearing the message:** "That item is no longer on the list." stays until
+  the person next adds, marks or deletes an item, and clears when that action
+  starts. On iOS it is an alert, closed with OK.
+- **Focus after a delete:** when a row disappears after a delete and its
+  Delete button had focus, focus moves to the next row's Delete button. If
+  there is no next row, it moves to the previous row's, and if the list is now
+  empty, to the item name field. If focus was elsewhere, it does not move.
+
 ## Not included
 
 Live updates. Other people's deletions appear on the next load or refetch, or
@@ -48,7 +58,7 @@ when someone acts on the item.
 
 ## Tests
 
-Every behaviour above needs a test. Only these two existing tests may change:
+Every behaviour above needs a test. Only these existing tests may change:
 
 1. `api/test/items.test.js`, "unsupported methods get an empty 405 with
    Allow": the item check uses `PUT` instead of `DELETE`, and expects
@@ -56,5 +66,8 @@ Every behaviour above needs a test. Only these two existing tests may change:
 2. `web/src/App.test.tsx`, "says when the item was not found": expects the
    behaviour in "Marking an item that someone else deleted" instead of the
    "Reload the page" message and the row remaining.
+3. `web/src/App.test.tsx`, the `rowNames()` helper: reads the row's `label`
+   instead of the whole row, which now includes the Delete button. Assertions
+   that use it stay as they are.
 
 If any other existing test needs to change, stop and report it.
