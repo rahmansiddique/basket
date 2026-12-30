@@ -11,6 +11,7 @@ Each agent edits only its own folder.
 - `ios/`: iOS agent. SwiftUI app and its tests. The user creates the Xcode project; do not generate one.
 - `contract/`: lead only. `openapi.yaml`, with its examples inline. Read-only for the three agents.
 - Root files (this file, `README`, `.gitignore`, CI): lead only. There is no root workspace or shared lockfile.
+- `assistant/`: the user writes this by hand. Agents may review it, but never edit it.
 
 ## Contract
 
