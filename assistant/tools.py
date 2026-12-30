@@ -13,6 +13,12 @@ def add_item(name):
     response.raise_for_status()
     return response.json()
 
+def already_on_list(name):
+    for item in list_items():
+        if item["name"].lower() == name.lower():
+            return True
+    return False
+
 
 if __name__ == "__main__":
     for item in list_items():

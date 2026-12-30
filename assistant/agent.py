@@ -12,11 +12,34 @@ TOOLS = [
             "description" : "Get every item on the shopping list, bought or not.",
             "parameters": {"type": "object", "properties": {}},
         },
-    }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_item",
+            "description": "Add one item to the shopping list.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "A short item name, such as Butter"}
+                },
+                "required": ["name"],
+            },
+        },
+    },
 ]
 
 
-FUNCTIONS = {"list_items": tools.list_items}
+FUNCTIONS = {"list_items": tools.list_items, "add_item": tools.add_item}
+
+INSTRUCTIONS = """You help plan shopping for meals.
+Always call list_items first.
+Items marked bought are already at home.
+Never add something that is already on the list, bought or not.
+Treat Egg and Eggs as the same item.
+Add only the missing basic ingredients, one add_item call for each.
+If the user says no to an item, accept it and move on.
+Finish with one short sentence saying what you added."""
 
 
 def chat(messages):
@@ -26,7 +49,7 @@ def chat(messages):
         "model": "qwen3.5:9b",
         "messages": messages,
         "tools": TOOLS,
-        "think": False,
+        "think": True,
         "stream": False,
         "options": {"temperature": 0},
     },
@@ -37,8 +60,11 @@ def chat(messages):
 
 
 def run(goal):
-    messages = [{"role": "user", "content": goal}]
-    for step in range(5):
+    messages = [
+        {"role": "system", "content": INSTRUCTIONS},
+        {"role": "user", "content": goal},
+    ]
+    for step in range(10):
         message = chat(messages)
         messages.append(message)
 
@@ -49,8 +75,15 @@ def run(goal):
         for call in calls:
             name = call["function"]["name"]
             arguments = call["function"]["arguments"]
-            result = FUNCTIONS[name](**arguments)
             print("tool:", name, arguments)
+
+            if name == "add_item" and tools.already_on_list(arguments["name"]):
+                result = "Already on the list, so not added. Is anything else missing?"
+            elif name == "add_item" and input(f"Add {arguments['name']}? y/n ") != "y":
+                result = "The user said no. Do not add it."
+            else:
+                result = FUNCTIONS[name](**arguments)
+
             messages.append(
                 {"role": "tool", "tool_name": name, "content": json.dumps(result)}
             )
@@ -59,4 +92,4 @@ def run(goal):
 
 
 if __name__ == "__main__":
-    print(run("What do I still need to buy?"))
+    print(run("I'm making pancakes for four."))
