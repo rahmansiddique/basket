@@ -92,4 +92,4 @@ def run(goal):
 
 
 if __name__ == "__main__":
-    print(run("I'm making pancakes for four."))
+        print(run(input("What are you cooking? ")))
